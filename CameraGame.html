@@ -1,0 +1,1998 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR サイバーハント - Mobile Sensor & Camera Game</title>
+    <style>
+        /* =========================================
+           ベースリセット & スマホ最適化
+           ========================================= */
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            background-color: #030612;
+            font-family: 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Meiryo', sans-serif;
+            color: #ffffff;
+            touch-action: none;
+        }
+
+        /* =========================================
+           レイヤー構造（カメラ映像 -> ゲームキャンバス -> HUD -> オーバーレイ）
+           ========================================= */
+        #app-wrapper {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: radial-gradient(circle at center, #0a1428 0%, #02040a 100%);
+        }
+
+        /* 背面カメラ映像（AR背景） */
+        #camera-feed {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 1;
+            opacity: 0.85;
+            transition: opacity 0.4s ease;
+        }
+
+        #camera-feed.hidden {
+            opacity: 0;
+        }
+
+        /* ARスキャンライン＆ビネット効果 */
+        #ar-vignette {
+            position: absolute;
+            inset: 0;
+            background: 
+                linear-gradient(rgba(0, 243, 255, 0.04) 50%, rgba(0, 0, 0, 0.15) 50%),
+                radial-gradient(circle at center, transparent 55%, rgba(2, 6, 18, 0.75) 100%);
+            background-size: 100% 4px, 100% 100%;
+            pointer-events: none;
+            z-index: 2;
+        }
+
+        /* メインゲームキャンバス */
+        #gameCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 3;
+            display: block;
+        }
+
+        /* =========================================
+           HUD（スコア・HP・センサーボタン）
+           ========================================= */
+        #hud {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: max(env(safe-area-inset-top), 14px) 16px 10px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .hud-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .glass-panel {
+            background: rgba(6, 14, 30, 0.65);
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            border: 1px solid rgba(0, 243, 255, 0.35);
+            border-radius: 12px;
+            padding: 8px 14px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+        }
+
+        .hud-label {
+            font-size: 10px;
+            color: #00f3ff;
+            letter-spacing: 1.5px;
+            font-weight: 700;
+        }
+
+        #score-val {
+            font-size: 26px;
+            font-weight: 900;
+            line-height: 1.1;
+            text-shadow: 0 0 10px rgba(0, 243, 255, 0.8);
+        }
+
+        #combo-badge {
+            display: inline-block;
+            font-size: 12px;
+            font-weight: 800;
+            color: #ffd700;
+            text-shadow: 0 0 8px rgba(255, 215, 0, 0.8);
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        #combo-badge.active {
+            opacity: 1;
+        }
+
+        /* HPバー */
+        .hp-bar-container {
+            width: 110px;
+            height: 8px;
+            background: rgba(255, 255, 255, 0.15);
+            border-radius: 4px;
+            overflow: hidden;
+            margin-top: 4px;
+        }
+
+        #hp-bar-fill {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, #00f3ff, #00ff88);
+            box-shadow: 0 0 8px #00ff88;
+            transition: width 0.25s ease, background 0.3s ease;
+        }
+
+        /* 右上コントロールボタン群 */
+        .hud-controls {
+            display: flex;
+            gap: 8px;
+            pointer-events: auto;
+        }
+
+        .icon-btn {
+            width: 42px;
+            height: 42px;
+            border-radius: 12px;
+            background: rgba(6, 14, 30, 0.75);
+            border: 1px solid rgba(0, 243, 255, 0.45);
+            color: #00f3ff;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            box-shadow: 0 0 12px rgba(0, 243, 255, 0.25);
+            transition: transform 0.1s, border-color 0.2s, color 0.2s;
+        }
+
+        .icon-btn:active {
+            transform: scale(0.9);
+        }
+
+        .icon-btn.off {
+            border-color: rgba(160, 170, 190, 0.4);
+            color: #7a859e;
+            box-shadow: none;
+        }
+
+        /* =========================================
+           下部操作バー（シールド展開ボタン＆センサー状態）
+           ========================================= */
+        #bottom-hud {
+            position: absolute;
+            bottom: max(env(safe-area-inset-bottom), 18px);
+            left: 0;
+            width: 100%;
+            padding: 0 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .sensor-pill {
+            background: rgba(6, 14, 30, 0.7);
+            border: 1px solid rgba(0, 243, 255, 0.3);
+            border-radius: 20px;
+            padding: 6px 12px;
+            font-size: 11px;
+            color: #a0e8ff;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #00ff88;
+            box-shadow: 0 0 8px #00ff88;
+        }
+
+        .status-dot.fallback {
+            background: #ffd700;
+            box-shadow: 0 0 8px #ffd700;
+        }
+
+        /* シールドパルスボタン（タップで防御＆周辺敵一掃） */
+        #shield-btn {
+            pointer-events: auto;
+            width: 68px;
+            height: 68px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(0, 243, 255, 0.35) 0%, rgba(0, 114, 255, 0.7) 100%);
+            border: 2px solid #00f3ff;
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 800;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            gap: 2px;
+            box-shadow: 0 0 20px rgba(0, 243, 255, 0.5);
+            cursor: pointer;
+            transition: transform 0.1s, opacity 0.2s;
+        }
+
+        #shield-btn:active {
+            transform: scale(0.92);
+        }
+
+        #shield-btn.cooldown {
+            opacity: 0.45;
+            border-color: #667;
+            box-shadow: none;
+            pointer-events: none;
+        }
+
+        /* =========================================
+           スタート / リザルト オーバーレイ
+           ========================================= */
+        .overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(3, 6, 18, 0.86);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 24px;
+            text-align: center;
+            z-index: 30;
+            transition: opacity 0.3s ease;
+        }
+
+        .overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .title-tag {
+            font-size: 12px;
+            font-weight: 800;
+            letter-spacing: 3px;
+            color: #00ff88;
+            background: rgba(0, 255, 136, 0.12);
+            border: 1px solid rgba(0, 255, 136, 0.4);
+            padding: 4px 14px;
+            border-radius: 20px;
+            margin-bottom: 12px;
+        }
+
+        .main-title {
+            font-size: clamp(28px, 8vw, 42px);
+            font-weight: 900;
+            letter-spacing: 1px;
+            line-height: 1.2;
+            margin-bottom: 8px;
+            background: linear-gradient(90deg, #00f3ff, #ffffff, #ff007f);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 0 12px rgba(0, 243, 255, 0.4));
+        }
+
+        .sub-desc {
+            font-size: 13px;
+            color: #b0c4de;
+            margin-bottom: 24px;
+            max-width: 340px;
+            line-height: 1.5;
+        }
+
+        /* ハードウェア機能カード */
+        .feature-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: 100%;
+            max-width: 350px;
+            margin-bottom: 28px;
+        }
+
+        .feature-card {
+            background: rgba(14, 24, 48, 0.8);
+            border: 1px solid rgba(0, 243, 255, 0.25);
+            border-radius: 14px;
+            padding: 12px 14px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            text-align: left;
+        }
+
+        .f-icon {
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 18px;
+            flex-shrink: 0;
+        }
+
+        .f-cam { background: rgba(0, 243, 255, 0.15); border: 1px solid #00f3ff; color: #00f3ff; }
+        .f-gyro { background: rgba(0, 255, 136, 0.15); border: 1px solid #00ff88; color: #00ff88; }
+        .f-vib { background: rgba(255, 0, 127, 0.15); border: 1px solid #ff007f; color: #ff007f; }
+
+        .f-text h3 {
+            font-size: 13px;
+            font-weight: 800;
+            color: #ffffff;
+            margin-bottom: 2px;
+        }
+
+        .f-text p {
+            font-size: 11px;
+            color: #9fb3c8;
+            line-height: 1.35;
+        }
+
+        .primary-btn {
+            padding: 16px 42px;
+            font-size: 18px;
+            font-weight: 900;
+            letter-spacing: 1.5px;
+            color: #030612;
+            background: linear-gradient(135deg, #00f3ff 0%, #00ff88 100%);
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 25px rgba(0, 243, 255, 0.65);
+            transition: transform 0.15s;
+        }
+
+        .primary-btn:active {
+            transform: scale(0.94);
+        }
+
+        .note-text {
+            margin-top: 14px;
+            font-size: 11px;
+            color: #7a8fa6;
+            max-width: 320px;
+        }
+
+        /* =========================================
+           ハードウェア許可確認モーダル (Permission Dialog)
+           ========================================= */
+        #permission-modal {
+            z-index: 40;
+            background: rgba(2, 5, 15, 0.92);
+        }
+
+        .perm-dialog-box {
+            background: linear-gradient(180deg, rgba(16, 28, 56, 0.96) 0%, rgba(8, 15, 34, 0.98) 100%);
+            border: 1.5px solid #00f3ff;
+            border-radius: 20px;
+            padding: 24px 20px;
+            width: 100%;
+            max-width: 370px;
+            box-shadow: 0 0 35px rgba(0, 243, 255, 0.35), inset 0 0 15px rgba(0, 243, 255, 0.1);
+            text-align: left;
+        }
+
+        .perm-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid rgba(0, 243, 255, 0.25);
+        }
+
+        .perm-header-icon {
+            font-size: 22px;
+        }
+
+        .perm-header h3 {
+            font-size: 17px;
+            font-weight: 900;
+            color: #00f3ff;
+            letter-spacing: 0.5px;
+        }
+
+        .perm-lead {
+            font-size: 12px;
+            color: #cbd5e1;
+            line-height: 1.5;
+            margin-bottom: 16px;
+        }
+
+        .perm-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .perm-item {
+            background: rgba(4, 10, 24, 0.75);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 12px;
+            padding: 10px 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .perm-item-info {
+            flex: 1;
+        }
+
+        .perm-item-title {
+            font-size: 13px;
+            font-weight: 800;
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 3px;
+        }
+
+        .perm-item-desc {
+            font-size: 11px;
+            color: #94a3b8;
+            line-height: 1.35;
+        }
+
+        /* トグルスイッチUI */
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 46px;
+            height: 26px;
+            flex-shrink: 0;
+        }
+
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .toggle-slider {
+            position: absolute;
+            cursor: pointer;
+            inset: 0;
+            background-color: #26324d;
+            border: 1px solid #475569;
+            border-radius: 26px;
+            transition: 0.25s;
+        }
+
+        .toggle-slider:before {
+            position: absolute;
+            content: "";
+            height: 18px;
+            width: 18px;
+            left: 3px;
+            bottom: 3px;
+            background-color: #cbd5e1;
+            border-radius: 50%;
+            transition: 0.25s;
+        }
+
+        .toggle-switch input:checked + .toggle-slider {
+            background-color: rgba(0, 243, 255, 0.25);
+            border-color: #00f3ff;
+            box-shadow: 0 0 10px rgba(0, 243, 255, 0.4);
+        }
+
+        .toggle-switch input:checked + .toggle-slider:before {
+            transform: translateX(20px);
+            background-color: #00f3ff;
+        }
+
+        .perm-actions {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .perm-allow-btn {
+            width: 100%;
+            padding: 14px 16px;
+            font-size: 15px;
+            font-weight: 900;
+            color: #030612;
+            background: linear-gradient(135deg, #00f3ff 0%, #00ff88 100%);
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+            box-shadow: 0 0 18px rgba(0, 243, 255, 0.5);
+            transition: transform 0.1s;
+        }
+
+        .perm-allow-btn:active {
+            transform: scale(0.97);
+        }
+
+        .perm-virtual-btn {
+            width: 100%;
+            padding: 12px 16px;
+            font-size: 13px;
+            font-weight: 700;
+            color: #e2e8f0;
+            background: rgba(30, 41, 59, 0.8);
+            border: 1px solid rgba(148, 163, 184, 0.4);
+            border-radius: 12px;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+        }
+
+        .perm-virtual-btn:active {
+            transform: scale(0.97);
+        }
+
+        /* リザルトボックス */
+        .result-card {
+            background: rgba(14, 24, 48, 0.85);
+            border: 1px solid rgba(0, 243, 255, 0.4);
+            border-radius: 18px;
+            padding: 22px;
+            width: 100%;
+            max-width: 320px;
+            margin-bottom: 28px;
+        }
+
+        .res-score {
+            font-size: 46px;
+            font-weight: 900;
+            color: #00f3ff;
+            text-shadow: 0 0 15px rgba(0, 243, 255, 0.7);
+            margin: 6px 0;
+        }
+
+        .res-stats {
+            display: flex;
+            justify-content: space-around;
+            margin-top: 14px;
+            padding-top: 14px;
+            border-top: 1px solid rgba(255, 255, 255, 0.12);
+            font-size: 13px;
+            color: #ffd700;
+        }
+    </style>
+</head>
+<body>
+
+<div id="app-wrapper">
+    <!-- 背面カメラ映像（AR背景：初期状態は非表示） -->
+    <video id="camera-feed" class="hidden" autoplay playsinline muted></video>
+    <div id="ar-vignette"></div>
+
+    <!-- ゲーム描画用キャンバス -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 上部HUD -->
+    <div id="hud">
+        <div class="hud-group glass-panel">
+            <div class="hud-label">SCORE / SHIELD HP</div>
+            <div id="score-val">0</div>
+            <div id="combo-badge">COMBO x1</div>
+            <div class="hp-bar-container">
+                <div id="hp-bar-fill"></div>
+            </div>
+        </div>
+
+        <div class="hud-controls">
+            <!-- カメラON/OFF切替 -->
+            <button id="toggle-cam-btn" class="icon-btn off" title="ARカメラ切替" aria-label="ARカメラ切替">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                    <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+            </button>
+            <!-- ジャイロ中心リセット -->
+            <button id="recenter-btn" class="icon-btn" title="傾き基準リセット" aria-label="傾き基準リセット">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="12" y1="2" x2="12" y2="6"></line>
+                    <line x1="12" y1="18" x2="12" y2="22"></line>
+                    <line x1="2" y1="12" x2="6" y2="12"></line>
+                    <line x1="18" y1="12" x2="22" y2="12"></line>
+                </svg>
+            </button>
+            <!-- サウンド切替 -->
+            <button id="mute-btn" class="icon-btn" title="音声切替" aria-label="音声切替">
+                <svg id="sound-on-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                </svg>
+                <svg id="sound-off-icon" style="display:none;" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <line x1="23" y1="9" x2="17" y2="15"></line>
+                    <line x1="17" y1="9" x2="23" y2="15"></line>
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- 下部HUD（センサー状態＆EMPパルスボタン） -->
+    <div id="bottom-hud">
+        <div class="sensor-pill">
+            <span id="sensor-dot" class="status-dot fallback"></span>
+            <span id="sensor-status-text">仮想空間モード / タッチ照準</span>
+        </div>
+
+        <button id="shield-btn" aria-label="EMPパルス発動">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+            <span id="shield-btn-label">EMP</span>
+        </button>
+    </div>
+
+    <!-- スタート画面 -->
+    <div id="start-screen" class="overlay">
+        <div class="title-tag">AR SENSOR ACTION</div>
+        <h1 class="main-title">AR サイバーハント</h1>
+        <p class="sub-desc">現実空間に侵入したサイバーウイルスを、スマホの傾きとタップで迎撃せよ！</p>
+
+        <div class="feature-grid">
+            <div class="feature-card">
+                <div class="f-icon f-cam">📷</div>
+                <div class="f-text">
+                    <h3>ARカメラ空間</h3>
+                    <p>背面カメラの映像をリアルタイム背景化（※許可確認後に起動します）</p>
+                </div>
+            </div>
+            <div class="feature-card">
+                <div class="f-icon f-gyro">🧭</div>
+                <div class="f-text">
+                    <h3>ジャイロ照準＆タップ撃破</h3>
+                    <p>スマホを傾けて照準を合わせ自動ロックオン！直接タップやEMPボタンでも撃破可能</p>
+                </div>
+            </div>
+            <div class="feature-card">
+                <div class="f-icon f-vib">📳</div>
+                <div class="f-text">
+                    <h3>ハプティクス振動フィードバック</h3>
+                    <p>ロックオン撃破・EMP衝撃波・被弾時にリアルな振動が手に伝わります</p>
+                </div>
+            </div>
+        </div>
+
+        <button id="start-btn" class="primary-btn">ゲーム開始（機能確認へ）</button>
+        <p class="note-text">※プレイ開始前にカメラ・センサーの使用許可を確認します</p>
+    </div>
+
+    <!-- ハードウェアアクセス許可確認モーダル（毎回必ず表示） -->
+    <div id="permission-modal" class="overlay hidden">
+        <div class="perm-dialog-box">
+            <div class="perm-header">
+                <span class="perm-header-icon">🛡️</span>
+                <h3>デバイス機能の使用確認</h3>
+            </div>
+            <p id="perm-modal-lead" class="perm-lead">
+                ARゲーム体験のため、以下のスマートフォン機能へのアクセス許可を求めます。使用する機能を選択してください。
+            </p>
+
+            <div class="perm-list">
+                <!-- 1. 背面カメラ -->
+                <div class="perm-item">
+                    <div class="perm-item-info">
+                        <div class="perm-item-title">📷 背面カメラ (AR背景)</div>
+                        <div class="perm-item-desc">現実の風景を背景としてリアルタイム描画します（録画・保存は行いません）</div>
+                    </div>
+                    <label class="toggle-switch" aria-label="背面カメラを使用">
+                        <input type="checkbox" id="perm-cam-check" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <!-- 2. ジャイロセンサー -->
+                <div class="perm-item">
+                    <div class="perm-item-info">
+                        <div class="perm-item-title">🧭 ジャイロ・傾きセンサー</div>
+                        <div class="perm-item-desc">スマホの傾きでARロックオン照準を操作します</div>
+                    </div>
+                    <label class="toggle-switch" aria-label="ジャイロセンサーを使用">
+                        <input type="checkbox" id="perm-gyro-check" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <!-- 3. バイブレーション -->
+                <div class="perm-item">
+                    <div class="perm-item-info">
+                        <div class="perm-item-title">📳 バイブレーション (振動)</div>
+                        <div class="perm-item-desc">ロックオン・レーザー発射・被弾時に振動でフィードバックします</div>
+                    </div>
+                    <label class="toggle-switch" aria-label="バイブレーションを使用">
+                        <input type="checkbox" id="perm-vib-check" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="perm-actions">
+                <button id="perm-allow-btn" class="perm-allow-btn">許可してスタート</button>
+                <button id="perm-virtual-btn" class="perm-virtual-btn">カメラなしでスタート（仮想空間モード）</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ゲームオーバー画面 -->
+    <div id="gameover-screen" class="overlay hidden">
+        <div class="title-tag" style="color:#ff2a55; border-color:#ff2a55; background:rgba(255,42,85,0.15);">SYSTEM BREACHED</div>
+        <h2 class="main-title" style="font-size: 34px;">防衛ライン突破</h2>
+
+        <div class="result-card">
+            <div style="font-size:12px; color:#9fb3c8;">FINAL SCORE</div>
+            <div id="final-score" class="res-score">0</div>
+            <div class="res-stats">
+                <span id="res-kills">撃破数: 0</span>
+                <span id="res-best">BEST: 0</span>
+            </div>
+        </div>
+
+        <button id="retry-btn" class="primary-btn">再出撃する（許可確認へ）</button>
+    </div>
+</div>
+
+<script>
+/**
+ * AR サイバーハント (AR Cyber Hunt)
+ * カメラ(getUserMedia) + ジャイロ(DeviceOrientationEvent) + バイブレーション(navigator.vibrate) 統合ゲーム
+ * 毎回必ず明示的な許可確認モーダルを経てからハードウェアにアクセスする安全設計
+ */
+
+// =========================================
+// 1. サウンド＆バイブレーション（ハプティクス）管理
+// =========================================
+class HapticAudioEngine {
+    constructor() {
+        this.ctx = null;
+        this.isMuted = false;
+        this.vibrationEnabled = true;
+        this.canVibrate = typeof navigator !== 'undefined' && 'vibrate' in navigator;
+    }
+
+    initAudio() {
+        if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+        }
+        if (this.ctx.state === 'suspended') {
+            this.ctx.resume();
+        }
+    }
+
+    // 端末振動の実行（ユーザー許可時のみ実行）
+    vibrate(pattern) {
+        if (this.canVibrate && this.vibrationEnabled) {
+            try {
+                navigator.vibrate(pattern);
+            } catch (e) {
+                // 一部ブラウザの制限を無視
+            }
+        }
+    }
+
+    playLaser(combo = 1) {
+        this.vibrate(25); // 軽いクリック感の振動
+        if (this.isMuted || !this.ctx) return;
+        try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            const pitch = Math.min(1.8, 1 + (combo - 1) * 0.05);
+
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(880 * pitch, now);
+            osc.frequency.exponentialRampToValueAtTime(220, now + 0.12);
+
+            gain.gain.setValueAtTime(0.18, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.12);
+        } catch (e) {}
+    }
+
+    playEmpBlast() {
+        this.vibrate([40, 30, 80]); // ダブルパルスの強い振動
+        if (this.isMuted || !this.ctx) return;
+        try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(320, now);
+            osc.frequency.exponentialRampToValueAtTime(45, now + 0.45);
+
+            gain.gain.setValueAtTime(0.35, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.45);
+        } catch (e) {}
+    }
+
+    playDamage() {
+        this.vibrate([120, 40, 120]); // 警告の重い振動
+        if (this.isMuted || !this.ctx) return;
+        try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(110, now);
+            osc.frequency.linearRampToValueAtTime(55, now + 0.3);
+
+            gain.gain.setValueAtTime(0.3, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.3);
+        } catch (e) {}
+    }
+
+    playHeal() {
+        this.vibrate([20, 20, 20]);
+        if (this.isMuted || !this.ctx) return;
+        try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(523.25, now);
+            osc.frequency.setValueAtTime(783.99, now + 0.08);
+            gain.gain.setValueAtTime(0.2, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.2);
+        } catch (e) {}
+    }
+}
+
+// =========================================
+// 2. DOM要素とシステム状態
+// =========================================
+const videoEl = document.getElementById('camera-feed');
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const scoreValEl = document.getElementById('score-val');
+const comboBadgeEl = document.getElementById('combo-badge');
+const hpBarFillEl = document.getElementById('hp-bar-fill');
+const sensorDotEl = document.getElementById('sensor-dot');
+const sensorStatusTextEl = document.getElementById('sensor-status-text');
+
+const toggleCamBtn = document.getElementById('toggle-cam-btn');
+const recenterBtn = document.getElementById('recenter-btn');
+const muteBtn = document.getElementById('mute-btn');
+const soundOnIcon = document.getElementById('sound-on-icon');
+const soundOffIcon = document.getElementById('sound-off-icon');
+const shieldBtn = document.getElementById('shield-btn');
+const shieldBtnLabel = document.getElementById('shield-btn-label');
+
+const startScreen = document.getElementById('start-screen');
+const gameoverScreen = document.getElementById('gameover-screen');
+const startBtn = document.getElementById('start-btn');
+const retryBtn = document.getElementById('retry-btn');
+
+// 許可確認モーダル要素
+const permissionModal = document.getElementById('permission-modal');
+const permModalLead = document.getElementById('perm-modal-lead');
+const permCamCheck = document.getElementById('perm-cam-check');
+const permGyroCheck = document.getElementById('perm-gyro-check');
+const permVibCheck = document.getElementById('perm-vib-check');
+const permAllowBtn = document.getElementById('perm-allow-btn');
+const permVirtualBtn = document.getElementById('perm-virtual-btn');
+
+const finalScoreEl = document.getElementById('final-score');
+const resKillsEl = document.getElementById('res-kills');
+const resBestEl = document.getElementById('res-best');
+
+const haptics = new HapticAudioEngine();
+const HIGH_SCORE_KEY = 'ar_cyber_hunt_best_v1';
+
+let width = 0;
+let height = 0;
+let dpr = 1;
+let gameState = 'START'; // 'START', 'PAUSED_PERM', 'PLAYING', 'GAMEOVER'
+let lastTime = 0;
+
+// 許可モーダルの呼び出し元モード ('START_GAME' | 'ENABLE_CAMERA')
+let permissionContext = 'START_GAME';
+
+// ハードウェア状態
+let cameraStream = null;
+let isCameraActive = false;
+let isGyroActive = false;
+
+// ジャイロセンサーキャリブレーション用基準値
+let baseBeta = null;  // 前後の傾き
+let baseGamma = null; // 左右の傾き
+let currentBeta = 0;
+let currentGamma = 0;
+
+// ゲームプレイ変数
+let score = 0;
+let bestScore = parseInt(localStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
+let kills = 0;
+let combo = 1;
+let comboTimer = 0;
+let hp = 100;
+let maxHp = 100;
+let difficulty = 1.0;
+
+// EMPパルス（範囲攻撃＆防御）クールダウン
+let empCooldown = 0;
+const EMP_MAX_COOLDOWN = 6.0;
+let empWaveRadius = 0;
+let empWaveActive = false;
+
+// 画面シェイク＆ダメージフラッシュ
+let shakeTimer = 0;
+let damageFlash = 0;
+
+// 照準レティクル（ジャイロまたはドラッグで移動）
+const reticle = {
+    x: 0,
+    y: 0,
+    radius: 34,
+    lockTarget: null,
+    lockProgress: 0 // 0.0 〜 1.0 で自動発射
+};
+
+// エンティティリスト
+let enemies = [];
+let particles = [];
+let floatingTexts = [];
+let laserBeams = [];
+let spawnTimer = 0;
+let gridScroll = 0;
+
+// =========================================
+// 3. 許可確認モーダル＆ハードウェア制御（カメラ・ジャイロ・停止処理）
+// =========================================
+
+/**
+ * 許可確認モーダルを毎回表示する
+ * @param {'START_GAME' | 'ENABLE_CAMERA'} context
+ */
+function openPermissionModal(context) {
+    permissionContext = context;
+
+    // 毎回必ずチェックボックスをデフォルトONにリセットしてユーザーに明示選択させる
+    permCamCheck.checked = true;
+    permGyroCheck.checked = (context === 'START_GAME') ? true : isGyroActive;
+    permVibCheck.checked = haptics.vibrationEnabled;
+
+    if (context === 'ENABLE_CAMERA') {
+        if (gameState === 'PLAYING') {
+            gameState = 'PAUSED_PERM'; // プレイ中は一時停止
+        }
+        permModalLead.textContent = 'ARカメラ背景を有効にするため、背面カメラおよびセンサーへのアクセス許可を確認します。';
+        permAllowBtn.textContent = '許可してカメラを起動';
+        permVirtualBtn.textContent = 'カメラなしで続行（仮想空間モード）';
+    } else {
+        permModalLead.textContent = 'ARゲーム体験のため、以下のスマートフォン機能へのアクセス許可を求めます。使用する機能を選択してください。';
+        permAllowBtn.textContent = '許可してスタート';
+        permVirtualBtn.textContent = 'カメラなしでスタート（仮想空間モード）';
+    }
+
+    permissionModal.classList.remove('hidden');
+}
+
+/**
+ * カメラメディアトラックとジャイロリスナーをクリーンに停止する
+ * 次回開始時に必ず再確認するため、セッション終了時に呼び出す
+ */
+function stopHardwareSensors() {
+    if (cameraStream) {
+        cameraStream.getTracks().forEach(track => {
+            try {
+                track.stop();
+            } catch (e) {}
+        });
+        cameraStream = null;
+    }
+    videoEl.srcObject = null;
+    isCameraActive = false;
+    videoEl.classList.add('hidden');
+    toggleCamBtn.classList.add('off');
+
+    window.removeEventListener('deviceorientation', handleDeviceOrientation);
+    isGyroActive = false;
+    baseBeta = null;
+    baseGamma = null;
+
+    updateSensorStatus();
+}
+
+async function initCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        isCameraActive = false;
+        updateSensorStatus();
+        return;
+    }
+    try {
+        // 既存ストリームがあれば一度停止
+        if (cameraStream) {
+            cameraStream.getTracks().forEach(t => t.stop());
+        }
+        // 背面カメラ（environment）をリクエスト（ブラウザの許可プロンプトを表示）
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
+        });
+        videoEl.srcObject = cameraStream;
+        await videoEl.play();
+        isCameraActive = true;
+        videoEl.classList.remove('hidden');
+        toggleCamBtn.classList.remove('off');
+    } catch (err) {
+        console.warn('カメラアクセスが拒否または利用不可のため仮想空間モードで動作します:', err);
+        isCameraActive = false;
+        videoEl.classList.add('hidden');
+        toggleCamBtn.classList.add('off');
+    }
+    updateSensorStatus();
+}
+
+async function initGyroscope() {
+    // 既存リスナーをリセット
+    window.removeEventListener('deviceorientation', handleDeviceOrientation);
+    baseBeta = null;
+    baseGamma = null;
+
+    // iOS 13+ のセンサー許可リクエスト対応
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+            const response = await DeviceOrientationEvent.requestPermission();
+            if (response === 'granted') {
+                window.addEventListener('deviceorientation', handleDeviceOrientation);
+                isGyroActive = true;
+            } else {
+                isGyroActive = false;
+            }
+        } catch (err) {
+            console.warn('ジャイロ許可エラー:', err);
+            isGyroActive = false;
+        }
+    } else if ('DeviceOrientationEvent' in window) {
+        // Android / その他ブラウザ
+        window.addEventListener('deviceorientation', handleDeviceOrientation);
+        isGyroActive = true;
+    } else {
+        isGyroActive = false;
+    }
+    updateSensorStatus();
+}
+
+function handleCameraToggleClick() {
+    haptics.initAudio();
+    if (isCameraActive) {
+        // 既にONの場合はOFFにしてストリームを停止（次回ON時にまた許可確認を取る）
+        if (cameraStream) {
+            cameraStream.getTracks().forEach(track => track.stop());
+            cameraStream = null;
+        }
+        videoEl.srcObject = null;
+        isCameraActive = false;
+        videoEl.classList.add('hidden');
+        toggleCamBtn.classList.add('off');
+        updateSensorStatus();
+        spawnFloatingText(width / 2, height / 2 - 40, 'ARカメラを停止しました', '#94a3b8');
+    } else {
+        // OFFからONにする場合は必ず毎回許可確認モーダルを開く
+        openPermissionModal('ENABLE_CAMERA');
+    }
+}
+
+function handleDeviceOrientation(e) {
+    if (e.beta === null || e.gamma === null) return;
+
+    if (!isGyroActive) {
+        isGyroActive = true;
+        updateSensorStatus();
+    }
+
+    currentBeta = e.beta;
+    currentGamma = e.gamma;
+
+    // 初回取得時またはリセット時に現在のスマホの持ち角度を「中央(0,0)」として記憶
+    if (baseBeta === null || baseGamma === null) {
+        baseBeta = currentBeta;
+        baseGamma = currentGamma;
+    }
+
+    if (gameState !== 'PLAYING') return;
+
+    // 基準角度からの差分を計算（左右 ±30度、上下 ±26度で画面端まで届く）
+    let diffGamma = currentGamma - baseGamma;
+    let diffBeta = currentBeta - baseBeta;
+
+    // 角度のラップアラウンド対策
+    if (diffGamma > 180) diffGamma -= 360;
+    if (diffGamma < -180) diffGamma += 360;
+
+    const maxTiltX = 30;
+    const maxTiltY = 26;
+
+    const normX = Math.max(-1, Math.min(1, diffGamma / maxTiltX));
+    const normY = Math.max(-1, Math.min(1, diffBeta / maxTiltY));
+
+    const targetX = (width / 2) + normX * (width * 0.44);
+    const targetY = (height / 2) + normY * (height * 0.40);
+
+    // スムーズに照準を移動
+    reticle.x += (targetX - reticle.x) * 0.25;
+    reticle.y += (targetY - reticle.y) * 0.25;
+}
+
+function recenterGyro() {
+    baseBeta = currentBeta;
+    baseGamma = currentGamma;
+    reticle.x = width / 2;
+    reticle.y = height / 2;
+    haptics.vibrate(20);
+    spawnFloatingText(width / 2, height / 2 - 40, '照準センター補正完了', '#00f3ff');
+}
+
+function updateSensorStatus() {
+    const camText = isCameraActive ? 'ARカメラ: ON' : '仮想空間モード';
+    const gyroText = isGyroActive ? 'ジャイロ: ON' : 'タッチ照準';
+    sensorStatusTextEl.textContent = `${camText} / ${gyroText}`;
+
+    if (isCameraActive || isGyroActive) {
+        sensorDotEl.classList.remove('fallback');
+    } else {
+        sensorDotEl.classList.add('fallback');
+    }
+}
+
+// =========================================
+// 4. キャンバスリサイズ＆タッチ操作フォールバック
+// =========================================
+function resizeCanvas() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    if (reticle.x === 0 && reticle.y === 0) {
+        reticle.x = width / 2;
+        reticle.y = height / 2;
+    }
+}
+
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// タッチ・クリック操作（敵の直接タップ撃破＆ドラッグでの照準移動）
+let isPointerDown = false;
+
+function handleCanvasTapOrMove(clientX, clientY, isTap) {
+    if (gameState !== 'PLAYING') return;
+
+    // 照準をタッチ位置へ移動（ジャイロ未使用時の操作＆微調整用）
+    reticle.x = clientX;
+    reticle.y = clientY;
+
+    if (isTap) {
+        // タップした座標付近に敵がいれば即座にレーザー発射！
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const en = enemies[i];
+            const dist = Math.hypot(clientX - en.x, clientY - en.y);
+            if (dist <= en.radius + 26) {
+                hitEnemy(i);
+                return;
+            }
+        }
+        // 空撃ちでも軽いレーザー演出
+        fireLaserEffect(clientX, clientY, false);
+    }
+}
+
+canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    isPointerDown = true;
+    if (e.touches.length > 0) {
+        handleCanvasTapOrMove(e.touches[0].clientX, e.touches[0].clientY, true);
+    }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    if (isPointerDown && e.touches.length > 0) {
+        handleCanvasTapOrMove(e.touches[0].clientX, e.touches[0].clientY, false);
+    }
+}, { passive: false });
+
+canvas.addEventListener('touchend', () => {
+    isPointerDown = false;
+});
+
+// PCブラウザテスト用マウスイベント
+canvas.addEventListener('mousedown', (e) => {
+    isPointerDown = true;
+    handleCanvasTapOrMove(e.clientX, e.clientY, true);
+});
+window.addEventListener('mousemove', (e) => {
+    if (isPointerDown) {
+        handleCanvasTapOrMove(e.clientX, e.clientY, false);
+    }
+});
+window.addEventListener('mouseup', () => {
+    isPointerDown = false;
+});
+
+// =========================================
+// 5. UIボタンイベント（許可確認フロー統合）
+// =========================================
+
+// タイトル画面「ゲーム開始」 -> まず許可確認モーダルを開く（勝手にカメラ起動しない）
+startBtn.addEventListener('click', () => {
+    haptics.initAudio();
+    openPermissionModal('START_GAME');
+});
+
+// リザルト画面「再出撃する」 -> 毎回必ず許可確認モーダルを開く
+retryBtn.addEventListener('click', () => {
+    haptics.initAudio();
+    openPermissionModal('START_GAME');
+});
+
+// 許可モーダル：「許可してスタート」ボタン
+permAllowBtn.addEventListener('click', async () => {
+    haptics.initAudio();
+    permissionModal.classList.add('hidden');
+
+    const wantCam = permCamCheck.checked;
+    const wantGyro = permGyroCheck.checked;
+    haptics.vibrationEnabled = permVibCheck.checked;
+
+    if (haptics.vibrationEnabled) {
+        haptics.vibrate(30);
+    }
+
+    const tasks = [];
+    if (wantCam) {
+        tasks.push(initCamera());
+    } else {
+        isCameraActive = false;
+        videoEl.classList.add('hidden');
+        toggleCamBtn.classList.add('off');
+    }
+
+    if (wantGyro) {
+        tasks.push(initGyroscope());
+    } else {
+        window.removeEventListener('deviceorientation', handleDeviceOrientation);
+        isGyroActive = false;
+    }
+
+    await Promise.all(tasks);
+    updateSensorStatus();
+
+    if (permissionContext === 'ENABLE_CAMERA') {
+        if (gameState === 'PAUSED_PERM') {
+            gameState = 'PLAYING';
+            lastTime = performance.now();
+        }
+    } else {
+        recenterGyro();
+        startGame();
+    }
+});
+
+// 許可モーダル：「カメラなしでスタート（仮想空間モード）」ボタン
+permVirtualBtn.addEventListener('click', async () => {
+    haptics.initAudio();
+    permissionModal.classList.add('hidden');
+
+    // カメラは確実にOFF
+    if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+    }
+    videoEl.srcObject = null;
+    isCameraActive = false;
+    videoEl.classList.add('hidden');
+    toggleCamBtn.classList.add('off');
+
+    // ジャイロと振動はチェックボックスの設定に従う
+    haptics.vibrationEnabled = permVibCheck.checked;
+    if (permGyroCheck.checked) {
+        await initGyroscope();
+    } else {
+        window.removeEventListener('deviceorientation', handleDeviceOrientation);
+        isGyroActive = false;
+    }
+
+    updateSensorStatus();
+
+    if (permissionContext === 'ENABLE_CAMERA') {
+        if (gameState === 'PAUSED_PERM') {
+            gameState = 'PLAYING';
+            lastTime = performance.now();
+        }
+    } else {
+        recenterGyro();
+        startGame();
+    }
+});
+
+toggleCamBtn.addEventListener('click', () => {
+    handleCameraToggleClick();
+});
+
+recenterBtn.addEventListener('click', () => {
+    haptics.initAudio();
+    recenterGyro();
+});
+
+muteBtn.addEventListener('click', () => {
+    haptics.initAudio();
+    haptics.isMuted = !haptics.isMuted;
+    muteBtn.classList.toggle('off', haptics.isMuted);
+    soundOnIcon.style.display = haptics.isMuted ? 'none' : 'block';
+    soundOffIcon.style.display = haptics.isMuted ? 'block' : 'none';
+});
+
+shieldBtn.addEventListener('click', () => {
+    if (gameState !== 'PLAYING' || empCooldown > 0) return;
+    triggerEmpPulse();
+});
+
+// =========================================
+// 6. ゲームロジック
+// =========================================
+function startGame() {
+    gameState = 'PLAYING';
+    score = 0;
+    kills = 0;
+    combo = 1;
+    comboTimer = 0;
+    hp = maxHp;
+    difficulty = 1.0;
+    empCooldown = 0;
+    empWaveActive = false;
+
+    enemies = [];
+    particles = [];
+    floatingTexts = [];
+    laserBeams = [];
+
+    reticle.x = width / 2;
+    reticle.y = height / 2;
+    reticle.lockTarget = null;
+    reticle.lockProgress = 0;
+
+    spawnTimer = 0.6;
+    updateHud();
+
+    startScreen.classList.add('hidden');
+    gameoverScreen.classList.add('hidden');
+}
+
+function updateHud() {
+    scoreValEl.textContent = score.toLocaleString();
+    const hpPercent = Math.max(0, (hp / maxHp) * 100);
+    hpBarFillEl.style.width = `${hpPercent}%`;
+
+    if (hpPercent > 50) {
+        hpBarFillEl.style.background = 'linear-gradient(90deg, #00f3ff, #00ff88)';
+    } else if (hpPercent > 25) {
+        hpBarFillEl.style.background = 'linear-gradient(90deg, #ffd700, #ff8c00)';
+    } else {
+        hpBarFillEl.style.background = '#ff2a55';
+    }
+
+    if (combo > 1) {
+        comboBadgeEl.textContent = `COMBO x${combo}`;
+        comboBadgeEl.classList.add('active');
+    } else {
+        comboBadgeEl.classList.remove('active');
+    }
+}
+
+// 敵ドローン・ウイルスの生成
+function spawnEnemy() {
+    const margin = 48;
+    const x = margin + Math.random() * (width - margin * 2);
+    const y = margin + 40 + Math.random() * (height - margin * 2 - 80);
+
+    const rand = Math.random();
+    let type = 'virus'; // 通常ウイルス（赤）
+    let maxEnHp = 1;
+    let radius = 24;
+    let color = '#ff2a55';
+    let approachDuration = Math.max(2.4, 4.4 / difficulty); // 迫ってくるまでの秒数
+
+    if (rand < 0.14 && hp < maxHp) {
+        // 回復エネルギーコア（緑）
+        type = 'heal';
+        color = '#00ff88';
+        radius = 20;
+        approachDuration = 4.0;
+    } else if (rand > 0.78 && difficulty > 1.15) {
+        // 重装甲ドローン（紫・2発必要）
+        type = 'heavy';
+        maxEnHp = 2;
+        color = '#d946ef';
+        radius = 28;
+        approachDuration = Math.max(3.2, 5.2 / difficulty);
+    }
+
+    enemies.push({
+        x,
+        y,
+        type,
+        hp: maxEnHp,
+        maxHp: maxEnHp,
+        radius,
+        color,
+        scale: 0.15, // 奥から手前へ迫ってくる演出
+        timer: 0,
+        maxTime: approachDuration,
+        wobbleOffset: Math.random() * Math.PI * 2
+    });
+}
+
+// 敵への命中処理
+function hitEnemy(index) {
+    const en = enemies[index];
+    if (!en) return;
+
+    en.hp -= 1;
+    fireLaserEffect(en.x, en.y, true);
+
+    if (en.hp <= 0) {
+        // 撃破！
+        if (en.type === 'heal') {
+            hp = Math.min(maxHp, hp + 20);
+            haptics.playHeal();
+            spawnParticles(en.x, en.y, '#00ff88', 18);
+            spawnFloatingText(en.x, en.y, 'SHIELD +20', '#00ff88');
+        } else {
+            const pts = (en.type === 'heavy' ? 250 : 100) * combo;
+            score += pts;
+            kills += 1;
+            combo = Math.min(15, combo + 1);
+            comboTimer = 3.2;
+
+            haptics.playLaser(combo);
+            spawnParticles(en.x, en.y, en.color, 20);
+            spawnFloatingText(en.x, en.y, `+${pts}`, '#ffd700');
+        }
+
+        if (reticle.lockTarget === en) {
+            reticle.lockTarget = null;
+            reticle.lockProgress = 0;
+        }
+        enemies.splice(index, 1);
+        updateHud();
+    } else {
+        // 装甲ダメージ（1発目）
+        haptics.vibrate(35);
+        spawnParticles(en.x, en.y, '#ffffff', 8);
+        spawnFloatingText(en.x, en.y - 16, 'ARMOR CRACK!', '#d946ef');
+    }
+}
+
+// EMP衝撃波（画面内の全ウイルスを一掃）
+function triggerEmpPulse() {
+    empCooldown = EMP_MAX_COOLDOWN;
+    empWaveActive = true;
+    empWaveRadius = 10;
+    shakeTimer = 0.35;
+
+    haptics.playEmpBlast();
+    spawnFloatingText(width / 2, height / 2, 'EMP SHOCKWAVE!', '#00f3ff');
+
+    // 画面上の敵をすべて破壊（回復コアは取得扱い）
+    for (let i = enemies.length - 1; i >= 0; i--) {
+        const en = enemies[i];
+        if (en.type === 'heal') {
+            hp = Math.min(maxHp, hp + 20);
+            spawnParticles(en.x, en.y, '#00ff88', 14);
+        } else {
+            const pts = 100 * combo;
+            score += pts;
+            kills += 1;
+            spawnParticles(en.x, en.y, en.color, 18);
+        }
+    }
+    enemies = [];
+    reticle.lockTarget = null;
+    reticle.lockProgress = 0;
+    updateHud();
+}
+
+function fireLaserEffect(tx, ty, isHit) {
+    laserBeams.push({
+        startX: width / 2,
+        startY: height,
+        endX: tx,
+        endY: ty,
+        life: 1.0,
+        color: isHit ? '#00f3ff' : 'rgba(0, 243, 255, 0.4)'
+    });
+}
+
+function spawnParticles(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 70 + Math.random() * 220;
+        particles.push({
+            x, y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            life: 1.0,
+            decay: 1.8 + Math.random(),
+            size: 2.5 + Math.random() * 4,
+            color
+        });
+    }
+}
+
+function spawnFloatingText(x, y, text, color) {
+    floatingTexts.push({ x, y, text, color, life: 1.0 });
+}
+
+function triggerGameOver() {
+    gameState = 'GAMEOVER';
+    haptics.playDamage();
+    shakeTimer = 0.5;
+    damageFlash = 0.7;
+
+    if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem(HIGH_SCORE_KEY, bestScore.toString());
+    }
+
+    setTimeout(() => {
+        // セッション終了時にカメラ・センサーを停止し、再出撃時に必ず再確認する
+        stopHardwareSensors();
+
+        finalScoreEl.textContent = score.toLocaleString();
+        resKillsEl.textContent = `撃破数: ${kills}`;
+        resBestEl.textContent = `BEST: ${bestScore.toLocaleString()}`;
+        gameoverScreen.classList.remove('hidden');
+    }, 600);
+}
+
+// =========================================
+// 7. メイン更新処理
+// =========================================
+function update(dt) {
+    gridScroll = (gridScroll + 40 * dt) % 48;
+
+    if (shakeTimer > 0) shakeTimer -= dt;
+    if (damageFlash > 0) damageFlash -= dt * 1.8;
+
+    // EMP衝撃波アニメーション
+    if (empWaveActive) {
+        empWaveRadius += Math.max(width, height) * 2.2 * dt;
+        if (empWaveRadius > Math.max(width, height)) {
+            empWaveActive = false;
+        }
+    }
+
+    // パーティクル更新
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= p.decay * dt;
+        if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    // レーザービーム減衰
+    for (let i = laserBeams.length - 1; i >= 0; i--) {
+        laserBeams[i].life -= 6.5 * dt;
+        if (laserBeams[i].life <= 0) laserBeams.splice(i, 1);
+    }
+
+    // フローティングテキスト更新
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        floatingTexts[i].y -= 45 * dt;
+        floatingTexts[i].life -= 1.2 * dt;
+        if (floatingTexts[i].life <= 0) floatingTexts.splice(i, 1);
+    }
+
+    if (gameState !== 'PLAYING') return;
+
+    // 難易度上昇
+    difficulty = Math.min(2.4, difficulty + dt * 0.022);
+
+    // コンボ時間管理
+    if (combo > 1) {
+        comboTimer -= dt;
+        if (comboTimer <= 0) {
+            combo = 1;
+            updateHud();
+        }
+    }
+
+    // EMPクールダウン更新
+    if (empCooldown > 0) {
+        empCooldown = Math.max(0, empCooldown - dt);
+        shieldBtn.classList.add('cooldown');
+        shieldBtnLabel.textContent = `${Math.ceil(empCooldown)}s`;
+    } else {
+        shieldBtn.classList.remove('cooldown');
+        shieldBtnLabel.textContent = 'EMP';
+    }
+
+    // 敵のスポーン
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+        spawnEnemy();
+        spawnTimer = Math.max(0.55, 1.45 / difficulty);
+    }
+
+    // 照準レティクルによる自動ロックオン判定
+    let foundTarget = null;
+    let closestDist = Infinity;
+
+    for (let i = 0; i < enemies.length; i++) {
+        const en = enemies[i];
+        const currentRadius = en.radius * (0.6 + en.scale * 0.6);
+        const dist = Math.hypot(reticle.x - en.x, reticle.y - en.y);
+        if (dist < reticle.radius + currentRadius && dist < closestDist) {
+            closestDist = dist;
+            foundTarget = en;
+        }
+    }
+
+    if (foundTarget) {
+        if (reticle.lockTarget === foundTarget) {
+            // ロックオン進行（約0.28秒照準を合わせると自動レーザー発射）
+            reticle.lockProgress += dt * 3.6;
+            if (reticle.lockProgress >= 1.0) {
+                reticle.lockProgress = 0;
+                const idx = enemies.indexOf(foundTarget);
+                if (idx !== -1) hitEnemy(idx);
+            }
+        } else {
+            reticle.lockTarget = foundTarget;
+            reticle.lockProgress = 0.25;
+            haptics.vibrate(12); // ロックオン開始の微弱振動
+        }
+    } else {
+        reticle.lockTarget = null;
+        reticle.lockProgress = 0;
+    }
+
+    // 敵の接近更新
+    for (let i = enemies.length - 1; i >= 0; i--) {
+        const en = enemies[i];
+        en.timer += dt;
+        const progress = en.timer / en.maxTime;
+        en.scale = 0.2 + progress * 1.15;
+
+        // 浮遊感の動き
+        en.x += Math.sin(en.timer * 3 + en.wobbleOffset) * 18 * dt;
+
+        // プレイヤーの防衛ラインに到達（攻撃を受けた！）
+        if (progress >= 1.0) {
+            if (en.type !== 'heal') {
+                hp -= 25;
+                combo = 1;
+                shakeTimer = 0.35;
+                damageFlash = 0.55;
+                haptics.playDamage();
+                spawnFloatingText(en.x, en.y, 'BREACH! -25', '#ff2a55');
+                updateHud();
+
+                if (hp <= 0) {
+                    enemies.splice(i, 1);
+                    triggerGameOver();
+                    return;
+                }
+            }
+            enemies.splice(i, 1);
+        }
+    }
+}
+
+// =========================================
+// 8. 描画処理
+// =========================================
+function draw() {
+    ctx.save();
+
+    if (shakeTimer > 0) {
+        ctx.translate((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+    }
+
+    ctx.clearRect(0, 0, width, height);
+
+    // カメラOFF時はサイバーグリッド背景を描画
+    if (!isCameraActive) {
+        drawCyberSpaceBackground();
+    }
+
+    // AR空間の水平・方位ガイドライン
+    drawArHudGuides();
+
+    // 敵エンティティ描画
+    enemies.forEach(en => drawEnemy(en));
+
+    // レーザービーム描画
+    laserBeams.forEach(beam => {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, beam.life);
+        ctx.strokeStyle = beam.color;
+        ctx.lineWidth = 4 * beam.life;
+        ctx.shadowColor = '#00f3ff';
+        ctx.shadowBlur = 15;
+        ctx.beginPath();
+        ctx.moveTo(beam.startX - 30, beam.startY);
+        ctx.lineTo(beam.endX, beam.endY);
+        ctx.moveTo(beam.startX + 30, beam.startY);
+        ctx.lineTo(beam.endX, beam.endY);
+        ctx.stroke();
+        ctx.restore();
+    });
+
+    // EMP衝撃波描画
+    if (empWaveActive) {
+        ctx.save();
+        ctx.strokeStyle = '#00f3ff';
+        ctx.lineWidth = 6;
+        ctx.shadowColor = '#00f3ff';
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.arc(width / 2, height / 2, empWaveRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // 中央ARロックオンレティクル描画
+    if (gameState === 'PLAYING') {
+        drawReticle();
+    }
+
+    // パーティクル描画
+    particles.forEach(p => {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    });
+
+    // フローティングテキスト描画
+    floatingTexts.forEach(ft => {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, ft.life);
+        ctx.font = '900 17px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = ft.color;
+        ctx.shadowColor = '#000000';
+        ctx.shadowBlur = 6;
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.restore();
+    });
+
+    // 被弾時の赤いフラッシュ
+    if (damageFlash > 0) {
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 42, 85, ${damageFlash * 0.45})`;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
+    }
+
+    ctx.restore();
+}
+
+function drawCyberSpaceBackground() {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0, 243, 255, 0.12)';
+    ctx.lineWidth = 1;
+    const step = 48;
+    for (let x = 0; x < width; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+    }
+    for (let y = gridScroll; y < height; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+function drawArHudGuides() {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0, 243, 255, 0.2)';
+    ctx.lineWidth = 1;
+
+    // 画面四隅のARフレームブラケット
+    const pad = 16;
+    const len = 24;
+    // 左上
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + len); ctx.lineTo(pad, pad); ctx.lineTo(pad + len, pad);
+    // 右上
+    ctx.moveTo(width - pad - len, pad); ctx.lineTo(width - pad, pad); ctx.lineTo(width - pad, pad + len);
+    // 左下
+    ctx.moveTo(pad, height - pad - len); ctx.lineTo(pad, height - pad); ctx.lineTo(pad + len, height - pad);
+    // 右下
+    ctx.moveTo(width - pad - len, height - pad); ctx.lineTo(width - pad, height - pad); ctx.lineTo(width - pad, height - pad - len);
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawEnemy(en) {
+    const progress = en.timer / en.maxTime;
+    const r = en.radius * en.scale;
+
+    ctx.save();
+    ctx.translate(en.x, en.y);
+
+    // 1. 接近警告リング（外側から内側に縮まり、重なると攻撃！）
+    if (en.type !== 'heal') {
+        const ringRadius = r + (1 - progress) * 42;
+        ctx.strokeStyle = progress > 0.75 ? '#ff2a55' : 'rgba(255, 42, 85, 0.45)';
+        ctx.lineWidth = progress > 0.75 ? 3 : 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    // 2. 敵本体（六角形サイバーコア）
+    ctx.shadowColor = en.color;
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = 'rgba(10, 15, 30, 0.75)';
+    ctx.strokeStyle = en.color;
+    ctx.lineWidth = 3;
+
+    ctx.beginPath();
+    const sides = en.type === 'heal' ? 4 : 6;
+    for (let i = 0; i < sides; i++) {
+        const angle = (Math.PI * 2 / sides) * i + en.timer * 1.5;
+        const px = Math.cos(angle) * r;
+        const py = Math.sin(angle) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 3. 中心コアアイコン
+    ctx.fillStyle = en.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.38, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 重装甲ドローンのHP表示
+    if (en.type === 'heavy' && en.hp > 1) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+function drawReticle() {
+    ctx.save();
+    ctx.translate(reticle.x, reticle.y);
+
+    const isLocked = reticle.lockTarget !== null;
+    const color = isLocked ? '#ffd700' : '#00f3ff';
+
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 2;
+
+    // 外周サークル
+    ctx.beginPath();
+    ctx.arc(0, 0, reticle.radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 十字クロスヘア
+    const gap = 10;
+    const len = 22;
+    ctx.beginPath();
+    ctx.moveTo(-len, 0); ctx.lineTo(-gap, 0);
+    ctx.moveTo(gap, 0); ctx.lineTo(len, 0);
+    ctx.moveTo(0, -len); ctx.lineTo(0, -gap);
+    ctx.moveTo(0, gap); ctx.lineTo(0, len);
+    ctx.stroke();
+
+    // ロックオン進捗ゲージ（円弧）
+    if (isLocked && reticle.lockProgress > 0) {
+        ctx.strokeStyle = '#ff2a55';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, reticle.radius + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * reticle.lockProgress);
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+// =========================================
+// 9. メインループ
+// =========================================
+function loop(timestamp) {
+    if (!lastTime) lastTime = timestamp;
+    const dt = Math.min((timestamp - lastTime) / 1000, 0.1);
+    lastTime = timestamp;
+
+    update(dt);
+    draw();
+
+    requestAnimationFrame(loop);
+}
+
+window.onload = () => {
+    resizeCanvas();
+    requestAnimationFrame(loop);
+};
+</script>
+</body>
+</html>
