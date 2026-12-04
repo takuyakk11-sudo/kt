@@ -3,22 +3,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>App Menu</title>
-  <!-- Google Fontsの読み込み（洗練された欧文フォント ＆ Noto Sans JP） -->
+  <title>Quest & App Menu</title>
+  <!-- Google Fonts: 重厚な明朝体(Shippori Mincho) ＆ 紋章風欧文(Cinzel) ＆ 視認性の高いゴシック(Noto Sans JP) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500&family=Playfair+Display:ital,wght@0,500;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Noto+Sans+JP:wght@400;500;700&family=Shippori+Mincho:wght@600;700&display=swap" rel="stylesheet">
   
   <style>
     :root {
-      /* ▼ ここで背景色を変更できます（現在は上品な生成り色） */
-      --bg-color: #f2efe9;       
+      /* どんな環境・明るさでも視認性を確保する高コントラスト配色 */
+      --bg-base: #12110f;          /* 反射に強い深い漆黒ブラウン */
+      --bg-pattern: #1a1815;       /* 微細なテクスチャ用 */
+      --card-bg: #221f1b;          /* 羊皮紙の暗色版・重厚なカード背景 */
+      --card-hover: #2d2821;       /* 選択時の少し明るい背景 */
       
-      --card-bg: #ffffff;        /* ピュアホワイト */
-      --text-main: #1a1a1a;      /* 深い黒 */
-      --text-sub: #777777;       /* 絶妙なニュアンスのグレー */
-      --border-color: #e6e2db;   /* 背景色に合わせた繊細な境界線 */
-      --accent-dark: #111111;    /* ホバー時のシャープな黒 */
+      --text-main: #f8f5ec;        /* 非常に読みやすい高輝度オフホワイト */
+      --text-sub: #c7bfa8;         /* 暗すぎない明瞭なベージュグレー */
+      
+      --gold-bright: #f0c95c;      /* 視認性の高い明るい黄金色 */
+      --gold-border: #8c7032;      /* 真鍮風の落ち着いた枠線 */
+      --crimson-accent: #a82424;   /* ギルド紋章風の深い紅 */
     }
 
     * {
@@ -30,94 +34,136 @@
 
     body {
       font-family: 'Noto Sans JP', sans-serif;
-      background-color: var(--bg-color);
+      background-color: var(--bg-base);
+      /* 控えめな斜線パターンで革や石板のような質感を演出 */
+      background-image: repeating-linear-gradient(
+        45deg,
+        var(--bg-base) 0px,
+        var(--bg-base) 10px,
+        var(--bg-pattern) 10px,
+        var(--bg-pattern) 20px
+      );
       color: var(--text-main);
       min-height: 100vh;
       display: flex;
       justify-content: center;
       align-items: center;
       padding: 32px 16px;
-      line-height: 1.6;
+      line-height: 1.5;
     }
 
     .container {
       width: 100%;
-      max-width: 440px;
+      max-width: 480px;
     }
 
+    /* ギルドボード風のヘッダー */
     header {
       text-align: center;
-      margin-bottom: 36px;
+      margin-bottom: 32px;
+      padding: 16px 12px;
+      border-top: 2px solid var(--gold-border);
+      border-bottom: 2px solid var(--gold-border);
+      background: linear-gradient(90deg, transparent, rgba(140, 112, 50, 0.15), transparent);
+      position: relative;
     }
 
-    /* 英語のおしゃれなサブタイトル風フォント */
     .brand-tag {
-      font-family: 'Playfair Display', serif;
-      font-style: italic;
-      font-size: 0.9rem;
-      color: var(--text-sub);
-      letter-spacing: 0.15em;
-      margin-bottom: 4px;
+      font-family: 'Cinzel', serif;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--gold-bright);
+      letter-spacing: 0.25em;
+      margin-bottom: 6px;
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
     }
 
     h1 {
-      font-size: 1.4rem;
-      font-weight: 500;
-      letter-spacing: 0.1em;
+      font-family: 'Shippori Mincho', serif;
+      font-size: 1.65rem;
+      font-weight: 700;
+      letter-spacing: 0.15em;
       color: var(--text-main);
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
     }
 
     ul {
       list-style: none;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 14px;
     }
 
+    /* クエスト選択プレート風のカード */
     a.menu-card {
       display: flex;
       align-items: center;
-      padding: 18px 20px;
+      padding: 16px 18px;
       background-color: var(--card-bg);
-      border: 1px solid var(--border-color);
-      border-radius: 12px;
+      border: 2px solid var(--gold-border);
+      border-radius: 6px; /* 角を少し立たせて重厚感を出す */
       text-decoration: none;
       color: inherit;
-      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02);
-      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(240, 201, 92, 0.12);
+      transition: all 0.2s ease;
       position: relative;
+      overflow: hidden;
     }
 
-    /* ホバー時のリッチな浮き上がり効果（PC） */
+    /* カード左端のギルドカラー帯 */
+    a.menu-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 5px;
+      background-color: var(--gold-border);
+      transition: background-color 0.2s ease;
+    }
+
+    /* ホバー・フォーカス時の演出（PC・キーボード操作対応） */
     @media (hover: hover) {
       a.menu-card:hover {
-        transform: translateY(-3px);
-        border-color: var(--accent-dark);
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06);
+        transform: translateY(-2px);
+        background-color: var(--card-hover);
+        border-color: var(--gold-bright);
+        box-shadow: 0 8px 24px rgba(240, 201, 92, 0.22), inset 0 0 12px rgba(240, 201, 92, 0.15);
+      }
+      a.menu-card:hover::before {
+        background-color: var(--gold-bright);
+      }
+      a.menu-card:hover .card-title {
+        color: var(--gold-bright);
       }
       a.menu-card:hover .arrow {
         transform: translateX(4px);
-        color: var(--accent-dark);
+        color: var(--gold-bright);
       }
     }
 
-    /* タップ時の反応（スマホ） */
+    /* スマホでのタップ時の明確なフィードバック */
     a.menu-card:active {
       transform: scale(0.98);
-      background-color: #fafafa;
+      background-color: #362f25;
+      border-color: var(--gold-bright);
     }
 
+    /* 紋章・アイテムアイコン枠 */
     .icon-box {
-      width: 46px;
-      height: 46px;
-      border-radius: 10px;
-      background-color: #141414;
+      width: 52px;
+      height: 52px;
+      border-radius: 6px;
+      background: radial-gradient(circle, #2e2922 0%, #14120f 100%);
+      border: 1.5px solid var(--gold-border);
       display: flex;
       justify-content: center;
       align-items: center;
-      font-size: 1.3rem;
+      font-size: 1.5rem;
       margin-right: 16px;
+      margin-left: 4px;
       flex-shrink: 0;
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.8);
     }
 
     .card-content {
@@ -125,27 +171,29 @@
     }
 
     .card-title {
-      font-size: 0.98rem;
-      font-weight: 500;
-      margin-bottom: 2px;
+      font-family: 'Shippori Mincho', serif;
+      font-size: 1.1rem;
+      font-weight: 700;
+      margin-bottom: 4px;
       display: block;
-      letter-spacing: 0.03em;
+      letter-spacing: 0.05em;
       color: var(--text-main);
+      transition: color 0.2s ease;
     }
 
     .card-desc {
-      font-size: 0.75rem;
+      font-size: 0.82rem;
+      font-weight: 500;
       color: var(--text-sub);
       display: block;
     }
 
-    /* ミニマルな矢印デザイン */
+    /* モンハンの選択カーソル風の矢印（◆） */
     .arrow {
-      color: #cccccc;
-      font-size: 1.1rem;
-      font-weight: 300;
+      color: var(--gold-border);
+      font-size: 1rem;
       margin-left: 12px;
-      transition: transform 0.3s ease, color 0.3s ease;
+      transition: transform 0.2s ease, color 0.2s ease;
     }
   </style>
 </head>
@@ -153,7 +201,7 @@
 
   <div class="container">
     <header>
-      <div class="brand-tag">- Selection -</div>
+      <div class="brand-tag">◆ QUEST &amp; TOOL BOARD ◆</div>
       <h1>アプリメニュー</h1>
     </header>
 
@@ -165,7 +213,7 @@
             <span class="card-title">深呼吸</span>
             <span class="card-desc">リラックス＆呼吸リズムガイド</span>
           </div>
-          <span class="arrow">›</span>
+          <span class="arrow">▶</span>
         </a>
       </li>
 
@@ -176,7 +224,7 @@
             <span class="card-title">ワニワニ・リバーシューター</span>
             <span class="card-desc">PCブラウザ向けアクションゲーム</span>
           </div>
-          <span class="arrow">›</span>
+          <span class="arrow">▶</span>
         </a>
       </li>
 
@@ -187,7 +235,7 @@
             <span class="card-title">ワニワニ・リバーシューター</span>
             <span class="card-desc">スマホ版（横画面プレイ推奨）</span>
           </div>
-          <span class="arrow">›</span>
+          <span class="arrow">▶</span>
         </a>
       </li>
 
@@ -198,7 +246,7 @@
             <span class="card-title">menu</span>
             <span class="card-desc">画面が見にくい時用</span>
           </div>
-          <span class="arrow">›</span>
+          <span class="arrow">▶</span>
         </a>
       </li>
 
@@ -209,10 +257,14 @@
             <span class="card-title">AR サイバーハント</span>
             <span class="card-desc">スマホ向けゲーム</span>
           </div>
-          <span class="arrow">›</span>
+          <span class="arrow">▶</span>
         </a>
       </li>
-      
+    </ul>
+  </div>
+
+</body>
+</html>
     </ul>
   </div>
 
